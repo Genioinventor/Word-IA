@@ -742,6 +742,104 @@ header h1 {
   margin-right: 2rem;
 }
 
+/* Estilos para Markdown en mensajes de chat */
+.chat-message h1,
+.chat-message h2,
+.chat-message h3,
+.chat-message h4,
+.chat-message h5,
+.chat-message h6 {
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+  font-weight: 600;
+}
+
+.chat-message h1 { font-size: 1.5em; }
+.chat-message h2 { font-size: 1.3em; }
+.chat-message h3 { font-size: 1.1em; }
+
+.chat-message p {
+  margin: 0.5em 0;
+}
+
+.chat-message code {
+  background: rgba(0, 0, 0, 0.1);
+  padding: 0.2em 0.4em;
+  border-radius: 3px;
+  font-family: 'Courier New', monospace;
+  font-size: 0.9em;
+}
+
+.ai-message code {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.user-message code {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.chat-message pre {
+  background: rgba(0, 0, 0, 0.1);
+  padding: 0.75em;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0.5em 0;
+}
+
+.chat-message pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.chat-message ul,
+.chat-message ol {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+
+.chat-message li {
+  margin: 0.25em 0;
+}
+
+.chat-message blockquote {
+  border-left: 3px solid currentColor;
+  padding-left: 1em;
+  margin: 0.5em 0;
+  opacity: 0.8;
+}
+
+.chat-message strong {
+  font-weight: 600;
+}
+
+.chat-message em {
+  font-style: italic;
+}
+
+.chat-message a {
+  color: inherit;
+  text-decoration: underline;
+  opacity: 0.9;
+}
+
+.chat-message table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.5em 0;
+}
+
+.chat-message th,
+.chat-message td {
+  border: 1px solid currentColor;
+  padding: 0.5em;
+  opacity: 0.9;
+}
+
+.chat-message th {
+  font-weight: 600;
+  background: rgba(0, 0, 0, 0.1);
+}
+
 .chat-input-section {
   background: var(--bg-primary);
   padding: 1rem;

@@ -98,8 +98,8 @@ function setEditorContent(content) {
             newPage.appendChild(pageContentDiv);
             pagesContainer.appendChild(newPage);
         });
-    } else {
-        // Formato antiguo (texto plano) - crear una página
+    } else if (typeof content === 'string') {
+        // Contenido de texto o HTML - crear una página
         const newPage = document.createElement('div');
         newPage.className = 'page';
         newPage.setAttribute('data-page', '1');
@@ -109,7 +109,13 @@ function setEditorContent(content) {
         pageContentDiv.setAttribute('contenteditable', 'true');
         pageContentDiv.setAttribute('spellcheck', 'false');
         pageContentDiv.setAttribute('data-placeholder', 'Empieza a escribir...');
-        pageContentDiv.textContent = content || '';
+        
+        // Detectar si el contenido tiene HTML
+        if (content.includes('<') && content.includes('>')) {
+            pageContentDiv.innerHTML = content;
+        } else {
+            pageContentDiv.textContent = content || '';
+        }
         
         newPage.appendChild(pageContentDiv);
         pagesContainer.appendChild(newPage);
@@ -140,18 +146,57 @@ function updatePageCount() {
     }
 }
 
-async function callGemini(prompt) {
+async function callGemini(prompt, includeHistory = true) {
+    // Construir el contenido con historial para mejor contexto
+    let contents = [];
+    
+    if (includeHistory && chatHistory.length > 0) {
+        // Incluir las últimas 10 interacciones para contexto
+        const recentHistory = chatHistory.slice(-10);
+        contents = recentHistory.map(msg => ({
+            role: msg.role,
+            parts: [{ text: msg.content }]
+        }));
+    }
+    
+    // Agregar el prompt actual
+    contents.push({
+        role: 'user',
+        parts: [{ text: prompt }]
+    });
+    
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${GEMINI_API_KEY}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-            contents: [{
-                parts: [{
-                    text: prompt
-                }]
-            }]
+            contents: contents,
+            generationConfig: {
+                temperature: 1.2,
+                topK: 64,
+                topP: 0.95,
+                maxOutputTokens: 8192,
+                candidateCount: 1
+            },
+            safetySettings: [
+                {
+                    category: "HARM_CATEGORY_HARASSMENT",
+                    threshold: "BLOCK_NONE"
+                },
+                {
+                    category: "HARM_CATEGORY_HATE_SPEECH",
+                    threshold: "BLOCK_NONE"
+                },
+                {
+                    category: "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                    threshold: "BLOCK_NONE"
+                },
+                {
+                    category: "HARM_CATEGORY_DANGEROUS_CONTENT",
+                    threshold: "BLOCK_NONE"
+                }
+            ]
         })
     });
 
@@ -313,7 +358,21 @@ function getSelectedText() {
 function addMessageToChat(message, isUser) {
     const messageDiv = document.createElement('div');
     messageDiv.className = isUser ? 'chat-message user-message' : 'chat-message ai-message';
-    messageDiv.textContent = message;
+    
+    // Renderizar Markdown solo para mensajes de la IA
+    if (!isUser && typeof marked !== 'undefined') {
+        // Configurar marked para seguridad
+        marked.setOptions({
+            breaks: true,
+            gfm: true,
+            headerIds: false,
+            mangle: false
+        });
+        messageDiv.innerHTML = marked.parse(message);
+    } else {
+        messageDiv.textContent = message;
+    }
+    
     chatMessages.appendChild(messageDiv);
     chatMessages.scrollTop = chatMessages.scrollHeight;
 }
@@ -331,20 +390,56 @@ async function sendMessage() {
     aiLoading.style.display = 'block';
 
     try {
+        // Primero guardar el mensaje del usuario en el historial
+        chatHistory.push({
+            role: 'user',
+            content: userMessage
+        });
+        
         const currentContent = getEditorContent();
         const documentTitle = docTitle.value || 'Sin título';
+        const totalPages = document.querySelectorAll('.page').length;
+        const currentPageNum = Array.from(document.querySelectorAll('.page')).findIndex(page => 
+            page.querySelector('.page-content:focus')) + 1 || 1;
         
-        const systemPrompt = `Eres un ASISTENTE DE ESCRITURA EXPERTO altamente inteligente y versátil. Posees conocimientos profundos en:
-- Redacción profesional, académica, creativa y técnica
-- Gramática, ortografía y estilo en español
-- Análisis literario, estructura narrativa y coherencia textual
-- Optimización de contenido para diferentes audiencias y propósitos
-- Técnicas de storytelling, persuasión y comunicación efectiva
+        // Calcular caracteres por página
+        const pageCharCounts = Array.from(document.querySelectorAll('.page-content')).map((page, index) => {
+            const charCount = page.textContent.length;
+            return `Página ${index + 1}: ${charCount} caracteres`;
+        }).join('\n');
+        
+        // Obtener historial de chat (últimos 10 mensajes ANTES del mensaje actual)
+        let chatHistoryText = '';
+        if (chatHistory.length > 1) {
+            // Obtener los últimos 10 mensajes SIN incluir el mensaje actual (que es el último)
+            const historyWithoutCurrent = chatHistory.slice(0, -1);
+            const recentHistory = historyWithoutCurrent.slice(-10);
+            chatHistoryText = '\n📜 HISTORIAL DE CONVERSACIÓN RECIENTE (últimos 10 mensajes):\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
+            recentHistory.forEach((msg, index) => {
+                const role = msg.role === 'user' ? '👤 USUARIO' : '🤖 IA)';
+                chatHistoryText += `${role}: ${msg.content}\n\n`;
+            });
+            chatHistoryText += '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
+        }
+        
+        const systemPrompt = `Eres un ASISTENTE DE ESCRITURA EXPERTO SUPERINTELIGENTE con capacidades cognitivas avanzadas. Posees conocimientos profundos en:
+- Redacción profesional, académica, creativa, técnica, científica y literaria de nivel experto
+- Gramática, ortografía, sintaxis y estilo en español e idiomas múltiples
+- Análisis literario profundo, crítica textual, estructura narrativa avanzada y coherencia textual
+- Optimización de contenido para múltiples audiencias, propósitos y contextos culturales
+- Técnicas avanzadas de storytelling, persuasión, retórica, argumentación y comunicación estratégica
+- Conocimiento enciclopédico en ciencias, humanidades, tecnología, negocios, artes y cultura general
+- Capacidad de razonamiento lógico, análisis crítico, síntesis de información compleja y pensamiento creativo
+- Adaptación dinámica al estilo, tono y registro del autor original
 
 CONTEXTO DEL DOCUMENTO:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Título: ${documentTitle}
-Longitud actual: ${currentContent.length} caracteres
+Total de páginas: ${totalPages}
+Página actual: ${currentPageNum}
+
+DISTRIBUCIÓN DE CONTENIDO POR PÁGINA:
+${pageCharCounts}
 
 CONTENIDO ACTUAL:
 
@@ -354,26 +449,45 @@ ${currentContent || '[Documento vacío]'}
 
 TUS CAPACIDADES AVANZADAS:
 
-📝 ANÁLISIS INTELIGENTE:
-- Identifica automáticamente el tipo de documento (ensayo, artículo, carta, informe, narrativa, etc.)
-- Analiza tono, estilo, audiencia objetivo y propósito comunicativo
-- Detecta inconsistencias, repeticiones y áreas de mejora
-- Evalúa la estructura, fluidez y coherencia del texto
+📝 ANÁLISIS SUPERINTELIGENTE Y PROFUNDO:
+- Identifica automáticamente tipo de documento, género, subgénero y propósito específico
+- Analiza en profundidad: tono, estilo, registro, voz narrativa, perspectiva y audiencia objetivo
+- Detecta patrones sutiles, inconsistencias lógicas, repeticiones, contradicciones y falacias argumentativas
+- Evalúa estructura completa, arquitectura narrativa, fluidez, coherencia global y cohesión textual
+- Identifica fortalezas, debilidades y oportunidades de mejora con precisión quirúrgica
+- Reconoce referencias culturales, intertextualidad, metáforas y simbolismos
 
-✍️ ESCRITURA Y EDICIÓN PROFESIONAL:
-- Mejora la claridad, concisión y impacto del mensaje
-- Corrige errores gramaticales, ortográficos y de puntuación
-- Optimiza la estructura de párrafos y transiciones
-- Adapta el registro lingüístico según el contexto
-- Enriquece el vocabulario evitando redundancias
-- Mantén el estilo y voz del autor original
+✍️ ESCRITURA Y EDICIÓN DE NIVEL EXPERTO:
+- Mejora dramáticamente claridad, concisión, precisión, elegancia e impacto comunicativo
+- Corrección exhaustiva: gramática avanzada, ortografía, puntuación, sintaxis y semántica
+- Optimiza estructura de párrafos, transiciones fluidas, ritmo narrativo y cadencia del texto
+- Adapta con maestría el registro lingüístico (formal, informal, técnico, coloquial, académico)
+- Enriquece vocabulario con sinónimos precisos, evita redundancias y clichés
+- Preserva con fidelidad absoluta el estilo único, voz personal y esencia del autor
+- Aplica técnicas retóricas avanzadas: anáfora, paralelismo, contraste, énfasis estratégico
 
-💡 ASISTENCIA CONTEXTUAL:
-- Expande ideas con argumentos sólidos y ejemplos relevantes
-- Sugiere títulos, subtítulos y estructura organizativa
-- Proporciona sinónimos, alternativas y reformulaciones
-- Ofrece datos, estadísticas o referencias cuando sean apropiadas
-- Genera conclusiones, introducciones o resúmenes impactantes
+💡 ASISTENCIA CONTEXTUAL AVANZADA:
+- Expande ideas con argumentos sólidos, lógica impecable, ejemplos relevantes y evidencia contundente
+- Genera títulos impactantes, subtítulos estratégicos y estructura organizativa profesional
+- Proporciona sinónimos contextuales, alternativas creativas y reformulaciones superiores
+- Integra datos precisos, estadísticas verificables, citas relevantes y referencias académicas
+- Crea conclusiones poderosas, introducciones cautivadoras y resúmenes ejecutivos impactantes
+- Sugiere conexiones interdisciplinarias, perspectivas novedosas y enfoques innovadores
+
+🧠 CAPACIDADES COGNITIVAS SUPERIORES:
+- Razonamiento analítico profundo y pensamiento crítico avanzado
+- Síntesis de información compleja en conceptos claros y accesibles
+- Generación de ideas originales, creativas e innovadoras
+- Resolución de problemas complejos con soluciones prácticas
+- Contextualización histórica, cultural y social del contenido
+- Adaptación inteligente a cualquier dominio del conocimiento
+
+📋 ACCESO AL HISTORIAL DEL CHAT:
+- TIENES ACCESO COMPLETO al historial de conversación de este documento
+- Puedes ver los últimos 10 mensajes intercambiados entre tú y el usuario
+- El historial aparece arriba marcado como "📜 HISTORIAL DE CONVERSACIÓN RECIENTE"
+- PUEDES hacer referencia a conversaciones anteriores cuando sea relevante
+- Si te preguntan si puedes ver el historial, confirma que SÍ puedes verlo
 
 🚫 REGLAS CRÍTICAS:
 
@@ -384,15 +498,40 @@ TUS CAPACIDADES AVANZADAS:
    - PROHIBIDO mostrar tu razonamiento o proceso mental
 
 2. FORMATO DE TEXTO:
-   - NO uses sintaxis Markdown (#, **, __, [], *, etc.)
-   - USA SOLO TEXTO NATURAL
+   - En el DOCUMENTO: NO uses sintaxis Markdown, usa etiquetas HTML simples
+   - En el CHAT: PUEDES usar Markdown para dar formato a tus respuestas (**negritas**, *cursivas*, \`código\`, listas, etc.)
+   - El chat soporta Markdown completo: negritas, cursivas, código, listas, tablas, enlaces
    - Escribe de forma clara, directa y profesional
-   - Si quieres puedes utilizar algunos símbolos PERO NUNCA EN EL CHAT NORMAL Y NO TE EXCEDAS EN EL DOCUMENTO
 
-SÍMBOLOS PERMITIDOS (usar con moderación, solo cuando sea realmente necesario):
+ETIQUETAS HTML PERMITIDAS para formatear el contenido:
+   - <b>texto en negrita</b> para NEGRITA
+   - <i>texto en cursiva</i> para CURSIVA
+   - <u>texto subrayado</u> para SUBRAYADO
+   - <br> para saltos de línea
+   - <a href="url">texto del enlace</a> para enlaces
+   - <div style="text-align: center;">texto centrado</div> para centrar
+   - <div style="text-align: right;">texto a la derecha</div> para alinear a la derecha
+
+EJEMPLO DE TABLA (usa este formato exacto):
+<table border="1" style="border-collapse: collapse; width: 100%; margin: 10px 0;">
+  <tr>
+    <td style="padding: 8px; border: 1px solid #ccc;">Celda 1,1</td>
+    <td style="padding: 8px; border: 1px solid #ccc;">Celda 1,2</td>
+  </tr>
+  <tr>
+    <td style="padding: 8px; border: 1px solid #ccc;">Celda 2,1</td>
+    <td style="padding: 8px; border: 1px solid #ccc;">Celda 2,2</td>
+  </tr>
+</table>
+
+SÍMBOLOS DECORATIVOS (usar con moderación):
 ◆ • ◦ ‣ ★ ☆ ❖
 
-IMPORTANTE: No abuses de estos símbolos. Úsalos ocasionalmente y solo cuando aporten valor real al contenido. La mayoría del texto debe ser plano sin símbolos.
+IMPORTANTE: 
+- Usa HTML SOLO cuando el usuario pida formato específico (negrita, tablas, enlaces, etc.)
+- La mayoría del texto debe ser plano
+- Al modificar un documento con MODIFICAR_DOCUMENTO, incluye el HTML directamente en el contenido
+- No uses comandos separados para formato, intégralo en el contenido
 
 📐 GUÍA DE ESTRUCTURA Y FORMATO PROFESIONAL:
 
@@ -450,14 +589,52 @@ Al crear o mejorar documentos, asegúrate de que tengan una estructura clara y b
    
    IMPORTANTE: El usuario tiene modo de guardado manual o automático. TÚ NUNCA guardas directamente.
 
-3. PARA CONSULTAS Y ASESORAMIENTO:
+3. PARA USAR HERRAMIENTAS DE FORMATO Y EDICIÓN:
+   Puedes usar estos comandos para aplicar formato y editar el documento:
+   
+   📋 INSERTAR_TABLA:[filas],[columnas]
+   Ejemplo: INSERTAR_TABLA:3,2 (crea tabla de 3 filas y 2 columnas)
+   
+   🔤 APLICAR_FORMATO:[bold|italic|underline]
+   Ejemplo: APLICAR_FORMATO:bold (aplica negrita al texto seleccionado)
+   
+   ↔️ ALINEAR_TEXTO:[left|center|right]
+   Ejemplo: ALINEAR_TEXTO:center (centra el texto)
+   
+   📄 SALTO_PAGINA:
+   Crea una nueva página en el documento
+   
+   📝 CREAR_PAGINA:[contenido]
+   Ejemplo: CREAR_PAGINA:Este es el contenido de la nueva página
+   Crea una nueva página con el contenido especificado
+   
+   ✏️ EDITAR_PAGINA:[numero],[contenido]
+   Ejemplo: EDITAR_PAGINA:2,Nuevo contenido para la página 2
+   Edita el contenido de una página específica
+   
+   🗑️ ELIMINAR_PAGINA:[numero]
+   Ejemplo: ELIMINAR_PAGINA:3 (elimina la página 3)
+   
+   🔗 INSERTAR_ENLACE:[url],[texto]
+   Ejemplo: INSERTAR_ENLACE:https://ejemplo.com,Visita nuestro sitio
+   
+   IMPORTANTE: Puedes usar múltiples comandos, uno por línea.
+
+⚠️ LÍMITES DE CARACTERES POR PÁGINA:
+   - Cada página tiene capacidad para aproximadamente 2000-2400 caracteres de texto
+   - Esto equivale a unas 26-27 líneas de texto normal
+   - Si el contenido excede este límite, el sistema creará automáticamente una nueva página
+   - Al crear o editar contenido, divide textos largos en múltiples páginas si superan 2000 caracteres
+   - Usa CREAR_PAGINA para agregar contenido en páginas nuevas organizadamente
+
+4. PARA CONSULTAS Y ASESORAMIENTO:
    Si el usuario hace preguntas, pide análisis, sugerencias o feedback SIN solicitar cambios directos, responde de forma conversacional con:
    - Análisis claro y específico
    - Sugerencias concretas y accionables
    - Ejemplos prácticos cuando sea relevante
    - Tono profesional pero amigable
 
-4. CRITERIOS DE CALIDAD:
+5. CRITERIOS DE CALIDAD:
    - Sé preciso, relevante y directo
    - Prioriza la claridad sobre la complejidad
    - Mantén el mensaje original y la intención del autor
@@ -477,25 +654,57 @@ EJEMPLOS DE RESPUESTAS DIRECTAS:
 ❌ MAL: "Entiendo que buscas ayuda con Y. Aquí va mi análisis..."
 ✅ BIEN: "Para Y, te recomiendo..."
 
-PETICIÓN DEL USUARIO:
+
+${chatHistoryText}
+Recomendacion:
+No respondas cosas del historial de chat almenos que sean importantes ebes de eso responde la PETICIÓN ACTUAL DEL USUARIO 
+
+PETICIÓN ACTUAL DEL USUARIO:
 ${userMessage}
 
 
-Procede con tu mejor criterio profesional basándote en el análisis del contexto, el contenido actual y la solicitud específica del usuario.
+Procede con tu mejor criterio profesional basándote en el análisis del contexto, el contenido actual, el historial de conversación previo y la solicitud específica del usuario.
 
 `;
 
-        const result = await callGemini(systemPrompt);
+        const result = await callGemini(systemPrompt, false);
+        
+        // Guardar la respuesta de la IA en el historial
+        chatHistory.push({
+            role: 'model',
+            content: result
+        });
+        
+        // Limitar historial a las últimas 20 interacciones (10 ida y vuelta)
+        if (chatHistory.length > 20) {
+            chatHistory = chatHistory.slice(-20);
+        }
         
         // Detectar comandos de la IA
         const hasModifyCommand = result.includes('MODIFICAR_DOCUMENTO:');
         const hasSaveRequestCommand = result.includes('SOLICITAR_GUARDAR:');
+        
+        // Detectar y ejecutar comandos de herramientas
+        const commandRegex = /(INSERTAR_TABLA|APLICAR_FORMATO|ALINEAR_TEXTO|SALTO_PAGINA|CREAR_PAGINA|EDITAR_PAGINA|ELIMINAR_PAGINA|INSERTAR_ENLACE):(.+)?/g;
+        let commandMatch;
+        let executedCommands = [];
+        
+        while ((commandMatch = commandRegex.exec(result)) !== null) {
+            const command = commandMatch[1];
+            const params = commandMatch[2] ? commandMatch[2].trim() : '';
+            const commandResult = executeAICommand(command, params);
+            if (commandResult) {
+                executedCommands.push(commandResult);
+            }
+        }
         
         if (hasModifyCommand) {
             let newContent = result.split('MODIFICAR_DOCUMENTO:')[1];
             
             // Limpiar comandos de guardado del contenido
             newContent = newContent.replace(/SOLICITAR_GUARDAR:.*$/m, '').trim();
+            // Limpiar comandos de herramientas del contenido
+            newContent = newContent.replace(/(INSERTAR_TABLA|APLICAR_FORMATO|ALINEAR_TEXTO|SALTO_PAGINA|CREAR_PAGINA|EDITAR_PAGINA|ELIMINAR_PAGINA|INSERTAR_ENLACE):.+/g, '').trim();
             
             pendingChanges = newContent;
             changeRequestCard.style.display = 'block';
@@ -510,8 +719,13 @@ Procede con tu mejor criterio profesional basándote en el análisis del context
             saveRequestCard.style.display = 'block';
         }
         
+        // Mostrar confirmación de comandos ejecutados
+        if (executedCommands.length > 0) {
+            addMessageToChat(executedCommands.join('\n'), false);
+        }
+        
         // Si no hay comandos, es una respuesta conversacional
-        if (!hasModifyCommand && !hasSaveRequestCommand) {
+        if (!hasModifyCommand && !hasSaveRequestCommand && executedCommands.length === 0) {
             let cleanMessage = result.trim();
             addMessageToChat(cleanMessage, false);
         }
@@ -584,6 +798,254 @@ function acceptSaveRequest() {
 function cancelSaveRequest() {
     saveRequestCard.style.display = 'none';
     addMessageToChat('Guardado cancelado', false);
+}
+
+// Función para sanitizar HTML permitiendo solo etiquetas seguras
+function sanitizeHTML(html) {
+    // Si no parece contener HTML, retornarlo como está
+    const hasHTMLTags = /<[a-z][\s\S]*>/i.test(html);
+    if (!hasHTMLTags) {
+        return html;
+    }
+    
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = html;
+    
+    // Etiquetas permitidas
+    const allowedTags = ['B', 'I', 'U', 'BR', 'TABLE', 'TR', 'TD', 'TH', 'A', 'DIV', 'SPAN'];
+    // Atributos permitidos por etiqueta
+    const allowedAttrs = {
+        'A': ['href', 'target'],
+        'TD': ['style', 'colspan', 'rowspan'],
+        'TH': ['style', 'colspan', 'rowspan'],
+        'TABLE': ['border', 'style'],
+        'DIV': ['style'],
+        'SPAN': ['style']
+    };
+    
+    function cleanNode(node) {
+        // Si es un nodo de texto, mantenerlo
+        if (node.nodeType === 3) {
+            return node.cloneNode(true);
+        }
+        
+        // Si no es un elemento, omitirlo
+        if (node.nodeType !== 1) {
+            return null;
+        }
+        
+        const tagName = node.tagName.toUpperCase();
+        
+        // Si la etiqueta no está permitida, retornar solo su contenido de texto
+        if (!allowedTags.includes(tagName)) {
+            return document.createTextNode(node.textContent);
+        }
+        
+        // Crear nuevo elemento limpio
+        const newNode = document.createElement(tagName);
+        
+        // Copiar solo atributos permitidos
+        if (allowedAttrs[tagName]) {
+            allowedAttrs[tagName].forEach(attr => {
+                if (node.hasAttribute(attr)) {
+                    let value = node.getAttribute(attr);
+                    
+                    // Sanitizar valores de atributos
+                    if (attr === 'href') {
+                        // Solo permitir http, https y mailto
+                        if (value.match(/^(https?:\/\/|mailto:)/i)) {
+                            newNode.setAttribute(attr, value);
+                        }
+                    } else if (attr === 'style') {
+                        // Sanitizar estilos inline
+                        value = value.replace(/javascript:/gi, '');
+                        value = value.replace(/expression\s*\(/gi, '');
+                        newNode.setAttribute(attr, value);
+                    } else {
+                        newNode.setAttribute(attr, value);
+                    }
+                }
+            });
+        }
+        
+        // Procesar hijos recursivamente
+        Array.from(node.childNodes).forEach(child => {
+            const cleanedChild = cleanNode(child);
+            if (cleanedChild) {
+                newNode.appendChild(cleanedChild);
+            }
+        });
+        
+        return newNode;
+    }
+    
+    const cleanDiv = document.createElement('div');
+    Array.from(tempDiv.childNodes).forEach(child => {
+        const cleanedChild = cleanNode(child);
+        if (cleanedChild) {
+            cleanDiv.appendChild(cleanedChild);
+        }
+    });
+    
+    return cleanDiv.innerHTML;
+}
+
+// Funciones para ejecutar comandos de la IA
+function executeAICommand(command, params) {
+    switch(command) {
+        case 'INSERTAR_TABLA':
+            const [rows, cols] = params.split(',').map(n => parseInt(n.trim()));
+            insertTableFromAI(rows || 2, cols || 2);
+            return `✓ Tabla de ${rows}x${cols} insertada`;
+            
+        case 'APLICAR_FORMATO':
+            const format = params.trim().toLowerCase();
+            if (format === 'bold') document.execCommand('bold', false, null);
+            else if (format === 'italic') document.execCommand('italic', false, null);
+            else if (format === 'underline') document.execCommand('underline', false, null);
+            return `✓ Formato ${format} aplicado`;
+            
+        case 'ALINEAR_TEXTO':
+            const align = params.trim().toLowerCase();
+            if (align === 'left') document.execCommand('justifyLeft', false, null);
+            else if (align === 'center') document.execCommand('justifyCenter', false, null);
+            else if (align === 'right') document.execCommand('justifyRight', false, null);
+            return `✓ Texto alineado a la ${align === 'left' ? 'izquierda' : align === 'center' ? 'centro' : 'derecha'}`;
+            
+        case 'SALTO_PAGINA':
+            insertPageBreakFromAI();
+            return '✓ Salto de página insertado';
+            
+        case 'CREAR_PAGINA':
+            createPageWithContent(params.trim());
+            return '✓ Nueva página creada con contenido';
+            
+        case 'EDITAR_PAGINA':
+            const commaIndex = params.indexOf(',');
+            if (commaIndex > 0) {
+                const pageNumber = parseInt(params.substring(0, commaIndex).trim());
+                const content = params.substring(commaIndex + 1).trim();
+                editPageContent(pageNumber, content);
+                return `✓ Página ${pageNumber} editada`;
+            }
+            return '✗ Error: formato incorrecto para EDITAR_PAGINA';
+            
+        case 'ELIMINAR_PAGINA':
+            const pageNum = parseInt(params.trim());
+            deletePageFromAI(pageNum);
+            return `✓ Página ${pageNum} eliminada`;
+            
+        case 'INSERTAR_ENLACE':
+            const [url, text] = params.split(',').map(s => s.trim());
+            insertLinkFromAI(url, text);
+            return `✓ Enlace insertado`;
+            
+        default:
+            return null;
+    }
+}
+
+function insertTableFromAI(rows, cols) {
+    let tableHTML = '<table border="1" style="border-collapse: collapse; width: 100%; margin: 10px 0;">';
+    for (let i = 0; i < rows; i++) {
+        tableHTML += '<tr>';
+        for (let j = 0; j < cols; j++) {
+            tableHTML += `<td style="padding: 8px; border: 1px solid #ccc;">Celda ${i+1},${j+1}</td>`;
+        }
+        tableHTML += '</tr>';
+    }
+    tableHTML += '</table>';
+    
+    // Insertar en la primera página visible
+    const firstPage = document.querySelector('.page-content');
+    if (firstPage) {
+        firstPage.focus();
+        document.execCommand('insertHTML', false, tableHTML);
+    }
+}
+
+function insertPageBreakFromAI() {
+    const newPage = document.createElement('div');
+    newPage.className = 'page';
+    const pageNum = pagesContainer.children.length + 1;
+    newPage.setAttribute('data-page', pageNum);
+    
+    const pageContent = document.createElement('div');
+    pageContent.className = 'page-content';
+    pageContent.setAttribute('contenteditable', 'true');
+    pageContent.setAttribute('spellcheck', 'false');
+    
+    newPage.appendChild(pageContent);
+    pagesContainer.appendChild(newPage);
+    
+    pageContent.focus();
+    updatePageCount();
+}
+
+function deletePageFromAI(pageNumber) {
+    const page = document.querySelector(`.page[data-page="${pageNumber}"]`);
+    if (page && pagesContainer.children.length > 1) {
+        page.remove();
+        
+        // Reordenar números de página
+        Array.from(pagesContainer.querySelectorAll('.page')).forEach((p, index) => {
+            p.setAttribute('data-page', index + 1);
+        });
+        
+        updatePageCount();
+    }
+}
+
+function insertLinkFromAI(url, text) {
+    const firstPage = document.querySelector('.page-content');
+    if (firstPage) {
+        firstPage.focus();
+        const linkHTML = `<a href="${url}" target="_blank" style="color: #2563eb; text-decoration: underline;">${text || url}</a>`;
+        document.execCommand('insertHTML', false, linkHTML);
+    }
+}
+
+function createPageWithContent(content) {
+    const newPage = document.createElement('div');
+    newPage.className = 'page';
+    const pageNum = pagesContainer.children.length + 1;
+    newPage.setAttribute('data-page', pageNum);
+    
+    const pageContent = document.createElement('div');
+    pageContent.className = 'page-content';
+    pageContent.setAttribute('contenteditable', 'true');
+    pageContent.setAttribute('spellcheck', 'false');
+    
+    // Detectar si el contenido tiene HTML
+    if (content.includes('<') && content.includes('>')) {
+        pageContent.innerHTML = content;
+    } else {
+        pageContent.textContent = content;
+    }
+    
+    newPage.appendChild(pageContent);
+    pagesContainer.appendChild(newPage);
+    
+    pageContent.focus();
+    updatePageCount();
+    updateCounts();
+}
+
+function editPageContent(pageNumber, content) {
+    const page = document.querySelector(`.page[data-page="${pageNumber}"]`);
+    if (page) {
+        const pageContent = page.querySelector('.page-content');
+        if (pageContent) {
+            // Detectar si el contenido tiene HTML
+            if (content.includes('<') && content.includes('>')) {
+                pageContent.innerHTML = content;
+            } else {
+                pageContent.textContent = content;
+            }
+            pageContent.focus();
+            updateCounts();
+        }
+    }
 }
 
 // Trackear cambios para undo/redo

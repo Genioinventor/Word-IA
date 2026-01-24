@@ -1,4 +1,4 @@
-const GEMINI_API_KEY = 'AIzaSyDx1PNtPNtB6ukShHTE-E6q6Z-Vk1izdzE';
+const GEMINI_API_KEY = 'AIzaSyC3IN6nJPqXdH8yP9w_rgqyio0WLb7M0Jc';
 
 let documents = [];
 let currentDoc = null;

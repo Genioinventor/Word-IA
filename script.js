@@ -751,12 +751,12 @@ function viewChanges() {
                 body {
                     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
                     padding: 2rem;
-                    background: #f9fafb;
-                    color: #1f2937;
+                    background: #fbfcfe;
+                    color: #192331;
                     line-height: 1.6;
                 }
                 h1 {
-                    color: #2563eb;
+                    color: #1f66a8;
                     margin-bottom: 1.5rem;
                 }
                 .content {
@@ -1000,7 +1000,7 @@ function insertLinkFromAI(url, text) {
     const firstPage = document.querySelector('.page-content');
     if (firstPage) {
         firstPage.focus();
-        const linkHTML = `<a href="${url}" target="_blank" style="color: #2563eb; text-decoration: underline;">${text || url}</a>`;
+        const linkHTML = `<a href="${url}" target="_blank" style="color: #1f66a8; text-decoration: underline;">${text || url}</a>`;
         document.execCommand('insertHTML', false, linkHTML);
     }
 }
@@ -1476,7 +1476,7 @@ if (exportPdfBtn) {
             max-width: 8.5in;
             margin: 20px auto;
             padding: 20px;
-            background: #f5f5f5;
+            background: #fbfcfe;
         }
         .page {
             background: white;
